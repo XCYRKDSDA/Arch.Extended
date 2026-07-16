@@ -12,6 +12,11 @@ public class QueryAttribute : global::System.Attribute
     public bool Parallel { get; set; }
 }
 
+[global::System.AttributeUsage(global::System.AttributeTargets.Method)]
+public class WatchAttribute : global::System.Attribute
+{
+}
+
 /// <summary>
 ///     Marks a parameter as "data". This will be taken into account during source generation and will still be passed as a parameter in the query method.
 ///     Is not treated as an entity component.

@@ -497,4 +497,131 @@ public static class QueryUtils
             """;
         return sb.Append(template);
     }
+
+    /// <summary>
+    ///     Appends a Watch method for a given annotated method. The attributes of these methods are used to generate the query.
+    /// </summary>
+    /// <param name="sb">The <see cref="StringBuilder"/> instance.</param>
+    /// <param name="methodSymbol">The <see cref="IMethodSymbol"/> which is annotated for source generation.</param>
+    /// <returns></returns>
+    public static StringBuilder AppendWatchMethod(this StringBuilder sb, IMethodSymbol methodSymbol)
+    {
+        // Get attributes
+        var attributeData = methodSymbol.GetAttributeData("All");
+        var anyAttributeData = methodSymbol.GetAttributeData("Any");
+        var noneAttributeData = methodSymbol.GetAttributeData("None");
+        var exclusiveAttributeData = methodSymbol.GetAttributeData("Exclusive");
+
+        // Separate components from params (non-Entity, non-Data)
+        var components = methodSymbol.Parameters.Where(p => !p.Type.Name.Equals("Entity") && !p.GetAttributes().Any(a => a.AttributeClass.Name.Contains("Data"))).ToList();
+
+        // Build type arrays
+        var allArray = components.Select(s => s.Type).ToList();
+        var anyArray = new List<ITypeSymbol>();
+        var noneArray = new List<ITypeSymbol>();
+        var exclusiveArray = new List<ITypeSymbol>();
+
+        GetAttributeTypes(attributeData, allArray);
+        GetAttributeTypes(anyAttributeData, anyArray);
+        GetAttributeTypes(noneAttributeData, noneArray);
+        GetAttributeTypes(exclusiveAttributeData, exclusiveArray);
+
+        // Remove duplicates and Entity
+        allArray = allArray.Distinct().ToList();
+        anyArray = anyArray.Distinct().ToList();
+        noneArray = noneArray.Distinct().ToList();
+        exclusiveArray = exclusiveArray.Distinct().ToList();
+
+        allArray.RemoveAll(s => s.Name.Equals("Entity"));
+        anyArray.RemoveAll(s => s.Name.Equals("Entity"));
+        noneArray.RemoveAll(s => s.Name.Equals("Entity"));
+        exclusiveArray.RemoveAll(s => s.Name.Equals("Entity"));
+
+        var staticModifier = methodSymbol.IsStatic ? "static" : "";
+
+        var className = methodSymbol.ContainingSymbol.ToString();
+        var queryMethodClassName = className.Substring(className.LastIndexOf('.') + 1);
+
+        var isGlobalNamespace = methodSymbol.ContainingNamespace.IsGlobalNamespace;
+        var namespaceName = methodSymbol.ContainingNamespace.ToString();
+
+        // Build type signatures
+        var allTypeArray = new StringBuilder().GetTypeArray(allArray);
+        var anyTypeArray = anyAttributeData != null
+            ? new StringBuilder().GetTypeArray(anyArray)
+            : new StringBuilder("Signature.Null");
+        var noneTypeArray = noneAttributeData != null
+            ? new StringBuilder().GetTypeArray(noneArray)
+            : new StringBuilder("Signature.Null");
+        var exclusiveTypeArray = exclusiveAttributeData != null
+            ? new StringBuilder().GetTypeArray(exclusiveArray)
+            : new StringBuilder("Signature.Null");
+
+        // Data params for Watch function signature
+        var data = new StringBuilder().DataParameters(methodSymbol.Parameters);
+
+        // Build GetFirst elements via existing helper
+        var getFirstBuilder = new StringBuilder().GetFirstElements(components);
+
+        // Build component access lines
+        var getComponentsBuilder = new StringBuilder();
+        foreach (var component in components)
+        {
+            getComponentsBuilder.AppendLine($"ref var @{component.Name.ToLower()} = ref Unsafe.Add(ref @{component.Type.Name.ToLower()}FirstElement, idx);");
+        }
+
+        // Build call params via existing helper
+        var filteredParams = methodSymbol.Parameters.Where(p => !p.GetAttributes().Any(a => a.AttributeClass.Name.Contains("Data")));
+        var callParams = new StringBuilder().InsertParams(filteredParams);
+
+        var template =
+            $$"""
+            #nullable enable
+            using System;
+            using System.Runtime.CompilerServices;
+            using System.Runtime.InteropServices;
+            using Arch.Core;
+            using Arch.Core.Extensions;
+            using Arch.Core.Utils;
+            using ArrayExtensions = CommunityToolkit.HighPerformance.ArrayExtensions;
+            using Component = Arch.Core.Component;
+            {{(!isGlobalNamespace ? $"namespace {namespaceName} {{" : "")}}
+                partial class {{queryMethodClassName}}{
+
+            private static QueryDescription {{methodSymbol.Name}}_WatchDescription = new QueryDescription(
+                all: {{allTypeArray}},
+                any: {{anyTypeArray}},
+                none: {{noneTypeArray}},
+                exclusive: {{exclusiveTypeArray}}
+            );
+
+            private {{staticModifier}} World? _{{methodSymbol.Name}}_Watch_Initialized;
+            private {{staticModifier}} Query? _{{methodSymbol.Name}}_Watch_Query;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public {{staticModifier}} void {{methodSymbol.Name}}Watch(World world, Entity entity{{data}})
+            {
+                if (!ReferenceEquals(_{{methodSymbol.Name}}_Watch_Initialized, world))
+                {
+                    _{{methodSymbol.Name}}_Watch_Query = world.Query(in {{methodSymbol.Name}}_WatchDescription);
+                    _{{methodSymbol.Name}}_Watch_Initialized = world;
+                }
+
+                var entityData = world.GetEntityData(entity);
+                if (!_{{methodSymbol.Name}}_Watch_Query.Matches(entityData.Archetype.BitSet)) return;
+
+                ref var chunk = ref entityData.Archetype.GetChunk(entityData.Slot.ChunkIndex);
+                var idx = entityData.Slot.Index;
+
+                {{getFirstBuilder}}
+                {{getComponentsBuilder}}
+                {{methodSymbol.Name}}({{callParams}});
+            }
+                }
+            {{(!isGlobalNamespace ? "}" : "")}}
+            """;
+
+        sb.Append(template);
+        return sb;
+    }
 }

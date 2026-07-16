@@ -146,6 +146,19 @@ public partial class DrawSystem : BaseSystem<World, GameTime>
     }
 }
 
+public partial class WatchSystem : BaseSystem<World, GameTime>
+{
+    public WatchSystem(World world) : base(world) { }
+
+    [Watch]
+    [All<Position, Velocity>]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void WatchMove(Entity entity, ref Position pos, ref Velocity vel)
+    {
+        Console.WriteLine($"[Watch] Entity {entity.Id}: pos={pos.Vector2}, vel={vel.Vector2}");
+    }
+}
+
 /// <summary>
 ///     The debug system, shows how you can combine source generated queries and default ones. 
 /// </summary>

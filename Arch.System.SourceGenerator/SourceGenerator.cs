@@ -40,6 +40,15 @@ public class QueryGenerator : IIncrementalGenerator
         // Combine the selected enums with the `Compilation`
         IncrementalValueProvider<(Compilation, ImmutableArray<MethodDeclarationSyntax>)> compilationAndMethods = context.CompilationProvider.Combine(methodDeclarations.WithComparer(Comparer.Instance).Collect());
         context.RegisterSourceOutput(compilationAndMethods, static (spc, source) => Generate(source.Item1, source.Item2, spc));
+
+        // Watch attribute pipeline
+        IncrementalValuesProvider<MethodDeclarationSyntax> watchMethodDeclarations = context.SyntaxProvider.CreateSyntaxProvider(
+            static (s, _) => s is MethodDeclarationSyntax { AttributeLists.Count: > 0 },
+            static (ctx, _) => GetMethodSymbolIfAttributeof(ctx, "Arch.System.WatchAttribute")
+        ).Where(static m => m is not null)!;
+
+        IncrementalValueProvider<(Compilation, ImmutableArray<MethodDeclarationSyntax>)> compilationAndWatchMethods = context.CompilationProvider.Combine(watchMethodDeclarations.WithComparer(Comparer.Instance).Collect());
+        context.RegisterSourceOutput(compilationAndWatchMethods, static (spc, source) => GenerateWatch(source.Item1, source.Item2, spc));
     }
 
     /// <summary>
@@ -131,6 +140,32 @@ public class QueryGenerator : IIncrementalGenerator
             var fileName = (classToMethod.Key as INamedTypeSymbol).ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat).Replace('<', '{').Replace('>', '}');
             context.AddSource($"{fileName}.g.cs",
                 CSharpSyntaxTree.ParseText(template).GetRoot().NormalizeWhitespace().ToFullString());
+        }
+    }
+
+    private static void GenerateWatch(Compilation compilation, ImmutableArray<MethodDeclarationSyntax> methods, SourceProductionContext context)
+    {
+        if (methods.IsDefaultOrEmpty) return;
+
+        foreach (var methodSyntax in methods)
+        {
+            IMethodSymbol? methodSymbol = null;
+            try
+            {
+                var semanticModel = compilation.GetSemanticModel(methodSyntax.SyntaxTree);
+                methodSymbol = ModelExtensions.GetDeclaredSymbol(semanticModel, methodSyntax) as IMethodSymbol;
+            }
+            catch
+            {
+                continue;
+            }
+
+            var sb = new StringBuilder();
+            var method = sb.AppendWatchMethod(methodSymbol);
+            var fileName = methodSymbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)
+                .Replace('<', '{').Replace('>', '}');
+            context.AddSource($"{fileName}.Watch.g.cs",
+                CSharpSyntaxTree.ParseText(method.ToString()).GetRoot().NormalizeWhitespace().ToFullString());
         }
     }
 
